@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>カラーライト | ブラウザ パネルライト</title>
+    <meta
+      name="description"
+      content="カラーライトはブラウザ上で使えるパネルライト。ディスプレイをライトとして活用し、撮影や配信で暖色・寒色を自在に切り替えられます。"
+    />
+    <meta
+      name="keywords"
+      content="ブラウザライト, パネルライト, カラーライト, ディスプレイライト, ウェブライト"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: "Segoe UI", "Hiragino Sans", "Yu Gothic", sans-serif;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #111;
+        color: #fefefe;
+      }
+
+      body.is-fullscreen {
+        background: #000;
+      }
+
+      #app {
+        position: relative;
+        z-index: 1;
+        backdrop-filter: blur(12px);
+        background: rgba(0, 0, 0, 0.45);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 18px;
+        padding: 24px;
+        width: min(420px, 90vw);
+        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+        transition: opacity 0.25s ease;
+      }
+
+      body.is-fullscreen #app {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      h1 {
+        margin: 0 0 20px;
+        font-size: 1.25rem;
+        font-weight: 600;
+        text-align: center;
+        letter-spacing: 0.08em;
+      }
+
+      .control {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 18px;
+      }
+
+      label {
+        font-size: 0.85rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: rgba(255, 255, 255, 0.85);
+      }
+
+      input[type="range"] {
+        width: 100%;
+        accent-color: #fff;
+      }
+
+      .value {
+        font-size: 0.75rem;
+        color: rgba(255, 255, 255, 0.65);
+        text-align: right;
+      }
+
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 0;
+      }
+
+      .presets {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 18px;
+      }
+
+      button {
+        cursor: pointer;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 999px;
+        padding: 8px 16px;
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+        font-size: 0.85rem;
+        letter-spacing: 0.05em;
+        transition: background 0.2s ease, transform 0.2s ease;
+      }
+
+      button:hover {
+        background: rgba(255, 255, 255, 0.2);
+        transform: translateY(-1px);
+      }
+
+      #overlay {
+        position: fixed;
+        bottom: 20px;
+        left: 20px;
+        padding: 8px 14px;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.65);
+        color: #fff;
+        font-size: 0.85rem;
+        letter-spacing: 0.05em;
+        z-index: 2;
+        opacity: 0;
+        transform: translateY(8px);
+        transition: opacity 0.2s ease, transform 0.2s ease;
+      }
+
+      #overlay.visible {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="backdrop" aria-hidden="true"></canvas>
+    <div id="app">
+      <h1>カラーライト</h1>
+      <p>
+        ブラウザを開くだけで使えるシンプルなパネルライト。ディスプレイをライトとして活用しながら、彩度や色温度を直感的に調整できます。
+      </p>
+      <div class="control">
+        <label for="saturation">彩度 (Saturation)</label>
+        <input
+          id="saturation"
+          type="range"
+          min="0"
+          max="200"
+          step="1"
+          value="100"
+        />
+        <div class="value" data-for="saturation">100%</div>
+      </div>
+
+      <div class="control">
+        <label for="kelvin">色温度 (Kelvin)</label>
+        <input
+          id="kelvin"
+          type="range"
+          min="2000"
+          max="9000"
+          step="100"
+          value="5600"
+        />
+        <div class="value" data-for="kelvin">5600K</div>
+      </div>
+
+      <div class="presets" aria-label="プリセット">
+        <button data-preset="kelvin" data-value="3200">暖白</button>
+        <button data-preset="kelvin" data-value="5600">昼白</button>
+        <button data-preset="custom" data-value="#ffd6e8">ソフトピンク</button>
+      </div>
+
+      <button id="fullscreenToggle">フルスクリーン</button>
+    </div>
+    <div id="overlay" aria-live="polite"></div>
+
+    <script>
+      const STORAGE_KEY = "colorLightState";
+      const canvas = document.getElementById("backdrop");
+      const ctx = canvas.getContext("2d");
+      const saturationEl = document.getElementById("saturation");
+      const kelvinEl = document.getElementById("kelvin");
+      const fullscreenToggle = document.getElementById("fullscreenToggle");
+      const overlay = document.getElementById("overlay");
+
+      const defaultState = {
+        saturation: 100,
+        kelvin: 5600,
+        mode: "kelvin",
+        customColor: "#ffd6e8",
+      };
+
+      const state = { ...defaultState, ...loadState() };
+
+      const resize = () => {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+      };
+
+      window.addEventListener("resize", () => {
+        resize();
+        render();
+      });
+
+      const updateValue = (id, v) => {
+        const target = document.querySelector(`.value[data-for="${id}"]`);
+        if (!target) return;
+        if (id === "kelvin") {
+          target.textContent = `${v}K`;
+        } else {
+          target.textContent = `${v}%`;
+        }
+      };
+
+      function loadState() {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (!raw) return {};
+        try {
+          return JSON.parse(raw);
+        } catch {
+          return {};
+        }
+      }
+
+      function saveState() {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      }
+
+      const getCurrentColor = () => {
+        if (state.mode === "custom" && state.customColor) {
+          return hexToRgb(state.customColor);
+        }
+        return kelvinToRgb(state.kelvin);
+      };
+
+      const render = () => {
+        const { r, g, b } = getCurrentColor();
+        ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        canvas.style.filter = `saturate(${state.saturation}%) brightness(100%)`;
+        overlay.textContent =
+          state.mode === "custom"
+            ? `色: ${state.customColor.toUpperCase()}`
+            : `色温度: ${state.kelvin}K`;
+      };
+
+      const hexToRgb = (hex) => {
+        const stripped = hex.replace("#", "");
+        const bigint = parseInt(stripped, 16);
+        return {
+          r: (bigint >> 16) & 255,
+          g: (bigint >> 8) & 255,
+          b: bigint & 255,
+        };
+      };
+
+      const kelvinToRgb = (kelvin) => {
+        const temp = kelvin / 100;
+        let red;
+        let green;
+        let blue;
+
+        if (temp <= 66) {
+          red = 255;
+          green = clamp(99.4708025861 * Math.log(temp) - 161.1195681661);
+        } else {
+          red = clamp(329.698727446 * Math.pow(temp - 60, -0.1332047592));
+          green = clamp(288.1221695283 * Math.pow(temp - 60, -0.0755148492));
+        }
+
+        if (temp >= 66) {
+          blue = 255;
+        } else if (temp <= 19) {
+          blue = 0;
+        } else {
+          blue = clamp(138.5177312231 * Math.log(temp - 10) - 305.0447927307);
+        }
+
+        return { r: Math.round(red), g: Math.round(green), b: Math.round(blue) };
+      };
+
+      const clamp = (value, min = 0, max = 255) =>
+        Math.min(Math.max(value, min), max);
+
+      const applyStateToControls = () => {
+        saturationEl.value = state.saturation;
+        kelvinEl.value = state.kelvin;
+        updateValue("saturation", state.saturation);
+        updateValue("kelvin", state.kelvin);
+      };
+
+      const handleSliderChange = (el, key, mode) => {
+        el.addEventListener("input", (event) => {
+          const value = parseInt(event.target.value, 10);
+          state[key] = value;
+          if (mode) state.mode = mode;
+          updateValue(event.target.id, value);
+          render();
+          saveState();
+        });
+      };
+
+      handleSliderChange(saturationEl, "saturation");
+      handleSliderChange(kelvinEl, "kelvin", "kelvin");
+
+      document
+        .querySelectorAll("[data-preset]")
+        .forEach((button) =>
+          button.addEventListener("click", () => {
+            const { preset: type, value } = button.dataset;
+            if (type === "kelvin") {
+              state.mode = "kelvin";
+              state.kelvin = parseInt(value, 10);
+              kelvinEl.value = state.kelvin;
+              updateValue("kelvin", state.kelvin);
+            } else {
+              state.mode = "custom";
+              state.customColor = value;
+            }
+            render();
+            saveState();
+          })
+        );
+
+      fullscreenToggle.addEventListener("click", async () => {
+        if (!document.fullscreenElement) {
+          try {
+            await document.documentElement.requestFullscreen();
+          } catch (err) {
+            console.error("Fullscreen request failed", err);
+          }
+        } else {
+          document.exitFullscreen();
+        }
+      });
+
+      document.addEventListener("fullscreenchange", () => {
+        const active = Boolean(document.fullscreenElement);
+        document.body.classList.toggle("is-fullscreen", active);
+        overlay.classList.toggle("visible", active);
+      });
+
+      document.addEventListener("keydown", (event) => {
+        const stepKelvin = 100;
+        let handled = false;
+
+        if (event.key === "ArrowRight") {
+          state.mode = "kelvin";
+          state.kelvin = clamp(state.kelvin + stepKelvin, 2000, 9000);
+          kelvinEl.value = state.kelvin;
+          updateValue("kelvin", state.kelvin);
+          handled = true;
+        } else if (event.key === "ArrowLeft") {
+          state.mode = "kelvin";
+          state.kelvin = clamp(state.kelvin - stepKelvin, 2000, 9000);
+          kelvinEl.value = state.kelvin;
+          updateValue("kelvin", state.kelvin);
+          handled = true;
+        } else if (event.key === "Escape" && document.fullscreenElement) {
+          document.exitFullscreen();
+          handled = true;
+        }
+
+        if (handled) {
+          event.preventDefault();
+          render();
+          saveState();
+        }
+      });
+
+      applyStateToControls();
+      resize();
+      render();
+    </script>
+  </body>
+</html>
